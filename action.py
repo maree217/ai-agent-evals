@@ -6,6 +6,7 @@
 import json
 import os
 import time
+from math import isfinite
 from pathlib import Path
 
 from azure.ai.projects import AIProjectClient
@@ -47,6 +48,7 @@ DEPLOYMENT_NAME = os.getenv("DEPLOYMENT_NAME")
 DATA_PATH = os.getenv("DATA_PATH")
 AGENT_IDS = [x.strip() for x in os.getenv("AGENT_IDS", "").split(",") if x.strip()]
 BASELINE_AGENT_ID = os.getenv("BASELINE_AGENT_ID")
+MINIMUM_SCORE_THRESHOLD = os.getenv("MINIMUM_SCORE_THRESHOLD")
 
 
 def get_agents(project_client: AIProjectClient, agent_ids: list[str]) -> dict:
@@ -555,6 +557,67 @@ def print_agent_results(agent_results: dict):
     print(f"Processed results for {agent.name} ({evaluator_count} evaluators)")
 
 
+def _parse_minimum_score_threshold(raw_threshold: str | None) -> float | None:
+    """Parse the optional minimum score threshold input."""
+    threshold_text = (raw_threshold or "").strip()
+    if not threshold_text:
+        return None
+
+    try:
+        threshold = float(threshold_text)
+    except ValueError as exc:
+        raise ValueError("MINIMUM_SCORE_THRESHOLD must be a number") from exc
+
+    if not isfinite(threshold):
+        raise ValueError("MINIMUM_SCORE_THRESHOLD must be a finite number")
+
+    return threshold
+
+
+def _enforce_minimum_score_threshold(
+    agent_results_by_id: dict[str, dict], threshold: float
+) -> None:
+    """Fail the action when any numeric evaluation score is below threshold."""
+    checked_scores = 0
+    scores_below_threshold = []
+
+    for agent_id, agent_results in agent_results_by_id.items():
+        evaluation_scores = agent_results.get("evaluation_scores", {})
+        for score_name, score_ci in evaluation_scores.items():
+            score_value = getattr(score_ci, "mean", None)
+            if score_value is None:
+                print(
+                    f"Skipping minimum score threshold check for {agent_id} "
+                    f"{score_name}: score is not numeric."
+                )
+                continue
+
+            checked_scores += 1
+            if score_value < threshold:
+                scores_below_threshold.append((agent_id, score_name, score_value))
+
+    if not checked_scores:
+        raise SystemExit(
+            f"Evaluation score gate failed: minimum-score-threshold {threshold:g} "
+            "could not be evaluated because no numeric evaluation scores were found."
+        )
+
+    if scores_below_threshold:
+        below_details = ", ".join(
+            f"{agent_id} {score_name}={score_value:.3g}"
+            for agent_id, score_name, score_value in scores_below_threshold
+        )
+        raise SystemExit(
+            f"Evaluation score gate failed: minimum-score-threshold {threshold:g} "
+            f"was not met. Scores below threshold: {below_details}"
+        )
+
+    print(
+        f"Minimum score threshold {threshold:g} satisfied by all numeric "
+        "evaluation scores."
+    )
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def generate_comparison_insight(
     project_client: AIProjectClient,
@@ -715,6 +778,7 @@ def main(
     input_data: dict,
     agent_ids: list[str],
     baseline_agent_id: str | None = None,
+    minimum_score_threshold: float | None = None,
 ) -> str:
     """Main evaluation workflow.
 
@@ -781,6 +845,27 @@ def main(
             display_name_to_evaluator_name,
         )
         print_agent_results(baseline_results)
+
+        agent_results_for_threshold = {baseline_id: baseline_results}
+        if minimum_score_threshold is not None:
+            for agent_id in agent_ids:
+                if agent_id == baseline_id:
+                    continue
+
+                agent_results = process_evaluation_results(
+                    openai_client,
+                    eval_object,
+                    agent_eval_runs[agent_id],
+                    agents[agent_id],
+                    evaluator_metadata,
+                    display_name_to_evaluator_name,
+                )
+                print_agent_results(agent_results)
+                agent_results_for_threshold[agent_id] = agent_results
+
+            _enforce_minimum_score_threshold(
+                agent_results_for_threshold, minimum_score_threshold
+            )
 
         # Generate comparison insights if multiple agents
         # (uses API, doesn't need individual processing)
@@ -857,6 +942,9 @@ def _validate_environment_variables() -> dict:
         "data_path": DATA_PATH,
         "agent_ids": AGENT_IDS,
         "baseline_agent_id": BASELINE_AGENT_ID,
+        "minimum_score_threshold": _parse_minimum_score_threshold(
+            MINIMUM_SCORE_THRESHOLD
+        ),
     }
 
 
@@ -880,6 +968,7 @@ if __name__ == "__main__":
         input_data=data,
         agent_ids=env_config["agent_ids"],
         baseline_agent_id=env_config["baseline_agent_id"],
+        minimum_score_threshold=env_config["minimum_score_threshold"],
     )
 
     if STEP_SUMMARY:

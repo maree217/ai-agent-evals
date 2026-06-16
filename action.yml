@@ -27,6 +27,11 @@ inputs:
       Agent ID of the baseline agent to compare against when evaluating multiple agents. If not provided, the first
       agent is used.
     required: false
+  minimum-score-threshold:
+    description: >
+      Optional minimum numeric evaluation score required for every evaluated agent. Leave empty to disable score gating.
+    required: false
+    default: ""
   api-version:
     description: The API version to use when connecting to model deployment.
     required: false
@@ -56,3 +61,4 @@ runs:
         DATA_PATH: ${{ inputs.data-path }}
         AGENT_IDS: ${{ inputs.agent-ids }}
         BASELINE_AGENT_ID: ${{ inputs.baseline-agent-id }}
+        MINIMUM_SCORE_THRESHOLD: ${{ inputs.minimum-score-threshold }}

@@ -30,6 +30,7 @@ To use this action, all you need to provide is a data set with test queries and 
 | data-path                 |    Yes    | Path to the data file that contains the evaluators and input queries for evaluations                                                                                                          |
 | agent-ids                 |    Yes    | ID of the agent(s) to evaluate in format `agent-name:version` (e.g., `my-agent:1` or `my-agent:1,my-agent:2`). Multiple agents are comma-separated and compared with statistical test results |
 | baseline-agent-id         |    No     | ID of the baseline agent to compare against when evaluating multiple agents. If not provided, the first agent is used                                                                         |
+| minimum-score-threshold   |    No     | Optional minimum numeric evaluation score required for every evaluated agent. Leave empty to disable score gating                                                                             |
 
 ### Data file
 
@@ -118,6 +119,21 @@ jobs:
           deployment-name: "<your-deployment-name>"
           agent-ids: "<your-ai-agent-ids>"
           data-path: ${{ github.workspace }}/path/to/your/data-file
+```
+
+### Fail the workflow below a minimum score
+
+Set `minimum-score-threshold` to fail the GitHub Action when any numeric evaluation score is below the configured value. The input is optional and defaults to no gating.
+
+```yaml
+      - name: Run Evaluation
+        uses: microsoft/ai-agent-evals@v3-beta
+        with:
+          azure-ai-project-endpoint: "<your-ai-project-endpoint>"
+          deployment-name: "<your-deployment-name>"
+          agent-ids: "<your-ai-agent-ids>"
+          data-path: ${{ github.workspace }}/path/to/your/data-file
+          minimum-score-threshold: "0.8"
 ```
 
 > [!NOTE]

@@ -4,8 +4,10 @@ import pytest
 from action import (
     _build_base_data_mapping,
     _build_openai_evaluator_criteria,
+    _enforce_minimum_score_threshold,
     _generate_data_mappings,
     _get_response_field,
+    _parse_minimum_score_threshold,
     _validate_data_schema,
     _validate_init_parameters,
     create_testing_criteria,
@@ -16,6 +18,46 @@ def test_generate_data_mappings_empty():
     """Test data mapping generation with no input."""
     result = _generate_data_mappings(None)
     assert not result
+
+
+class MockScoreCI:  # pylint: disable=too-few-public-methods
+    """Minimal score CI object for threshold tests."""
+
+    def __init__(self, mean):
+        self.mean = mean
+
+
+def _agent_results(score_value):
+    return {"evaluation_scores": {"builtin.fluency": MockScoreCI(score_value)}}
+
+
+def test_parse_minimum_score_threshold_default_empty():
+    """Test empty threshold input disables threshold gating."""
+    assert _parse_minimum_score_threshold("") is None
+    assert _parse_minimum_score_threshold(None) is None
+
+
+def test_minimum_score_threshold_passes_when_score_is_above_threshold(capsys):
+    """Test score threshold gate passes when all scores meet the threshold."""
+    _enforce_minimum_score_threshold(
+        {"agent:v1": _agent_results(0.81)},
+        threshold=0.8,
+    )
+
+    captured = capsys.readouterr()
+    assert "Minimum score threshold 0.8 satisfied" in captured.out
+
+
+def test_minimum_score_threshold_fails_when_score_is_below_threshold():
+    """Test score threshold gate exits non-zero when a score is below threshold."""
+    with pytest.raises(SystemExit) as exc_info:
+        _enforce_minimum_score_threshold(
+            {"agent:v1": _agent_results(0.79)},
+            threshold=0.8,
+        )
+
+    assert "minimum-score-threshold 0.8 was not met" in str(exc_info.value)
+    assert "agent:v1 builtin.fluency=0.79" in str(exc_info.value)
 
 
 def test_generate_data_mappings_with_user_mappings():
